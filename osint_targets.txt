@@ -1,0 +1,15 @@
+# OSINT Target Usernames
+# Add one username per line that you want Sherlock to search for
+# The GitHub Actions workflow will automatically search across 400+ social networks
+
+# Example targets (uncomment and modify as needed):
+testuser123
+john_doe
+admin
+researcher
+investigator
+
+# Add your targets below:
+# username1
+# username2
+# username3
