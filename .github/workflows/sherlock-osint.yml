@@ -1,0 +1,128 @@
+name: Sherlock OSINT Automated Search
+
+on:
+  push:
+    branches: [ main, master, develop ]
+    paths:
+      - '.github/workflows/sherlock-osint.yml'
+      - 'osint_targets.txt'
+  pull_request:
+    branches: [ main, master ]
+  schedule:
+    # Run daily at 2 AM UTC
+    - cron: '0 2 * * *'
+  workflow_dispatch:
+    inputs:
+      username:
+        description: 'Username to search for'
+        required: true
+        type: string
+
+jobs:
+  sherlock-search:
+    runs-on: ubuntu-latest
+    
+    steps:
+    - name: Checkout repository
+      uses: actions/checkout@v4
+    
+    - name: Set up Python
+      uses: actions/setup-python@v4
+      with:
+        python-version: '3.11'
+    
+    - name: Install dependencies
+      run: |
+        python -m pip install --upgrade pip
+        pip install sherlock-project
+        pip install requests
+    
+    - name: Create results directory
+      run: mkdir -p osint_results
+    
+    - name: Run Sherlock for single username (from input)
+      if: github.event_name == 'workflow_dispatch'
+      run: |
+        sherlock "${{ github.event.inputs.username }}" \
+          --folderoutput osint_results \
+          --csv \
+          --print-found \
+          --verbose
+    
+    - name: Run Sherlock for multiple usernames (from file)
+      if: github.event_name != 'workflow_dispatch' && hashFiles('osint_targets.txt') != ''
+      run: |
+        usernames=$(cat osint_targets.txt | tr '\n' ' ')
+        sherlock $usernames \
+          --folderoutput osint_results \
+          --csv \
+          --print-found \
+          --verbose
+    
+    - name: Generate report
+      if: always()
+      run: |
+        echo "# OSINT Sherlock Search Report" > osint_results/REPORT.md
+        echo "" >> osint_results/REPORT.md
+        echo "**Generated:** $(date)" >> osint_results/REPORT.md
+        echo "**Search Date:** $(date -u)" >> osint_results/REPORT.md
+        echo "" >> osint_results/REPORT.md
+        echo "## Results Summary" >> osint_results/REPORT.md
+        echo "" >> osint_results/REPORT.md
+        
+        # List all found results
+        if [ -d "osint_results" ]; then
+          for file in osint_results/*.txt; do
+            if [ -f "$file" ]; then
+              echo "### $(basename $file .txt)" >> osint_results/REPORT.md
+              echo "" >> osint_results/REPORT.md
+              echo '```' >> osint_results/REPORT.md
+              cat "$file" >> osint_results/REPORT.md
+              echo '```' >> osint_results/REPORT.md
+              echo "" >> osint_results/REPORT.md
+            fi
+          done
+        fi
+    
+    - name: Upload results as artifact
+      if: always()
+      uses: actions/upload-artifact@v3
+      with:
+        name: sherlock-osint-results
+        path: osint_results/
+        retention-days: 30
+    
+    - name: Commit results to repository
+      if: always() && github.event_name != 'pull_request'
+      run: |
+        git config --local user.email "action@github.com"
+        git config --local user.name "GitHub Action"
+        
+        # Check if there are changes
+        if [ -n "$(git status --porcelain)" ]; then
+          git add osint_results/
+          git commit -m "🔍 OSINT: Sherlock automated search results - $(date -u +'%Y-%m-%d %H:%M:%S UTC')" || true
+          git push || echo "Nothing to push"
+        else
+          echo "No changes to commit"
+        fi
+      env:
+        GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+    
+    - name: Create summary
+      if: always()
+      run: |
+        echo "## 🔍 Sherlock OSINT Search Complete" >> $GITHUB_STEP_SUMMARY
+        echo "" >> $GITHUB_STEP_SUMMARY
+        echo "**Status:** ✅ Search completed" >> $GITHUB_STEP_SUMMARY
+        echo "" >> $GITHUB_STEP_SUMMARY
+        echo "### Results Location" >> $GITHUB_STEP_SUMMARY
+        echo "- **Folder:** \`osint_results/\`" >> $GITHUB_STEP_SUMMARY
+        echo "- **Artifacts:** Check the run artifacts for downloads" >> $GITHUB_STEP_SUMMARY
+        echo "" >> $GITHUB_STEP_SUMMARY
+        echo "### File Outputs" >> $GITHUB_STEP_SUMMARY
+        if [ -d "osint_results" ]; then
+          ls -lah osint_results/ | tail -n +2 | while read line; do
+            echo "- \`$line\`" >> $GITHUB_STEP_SUMMARY
+          done
+        fi
